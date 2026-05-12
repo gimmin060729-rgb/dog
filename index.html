@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>개 고양이 인식 서비스</title>
+  <style>
+    :root {
+      --bg: #101820;
+      --surface: #17202a;
+      --surface-strong: #22313f;
+      --text: #f7f7f7;
+      --text-muted: #c7d2e0;
+      --accent: #86c232;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+      background: radial-gradient(circle at top, #243447 0%, #101820 70%);
+      color: var(--text);
+    }
+
+    .app-shell {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 20px;
+    }
+
+    .header {
+      text-align: center;
+      padding: 18px 12px;
+    }
+
+    .header h1 {
+      margin: 0;
+      font-size: clamp(2rem, 4vw, 3rem);
+    }
+
+    .header p {
+      margin: 10px auto 0;
+      max-width: 720px;
+      color: var(--text-muted);
+      line-height: 1.6;
+    }
+
+    .main-content {
+      display: grid;
+      gap: 20px;
+      align-items: start;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .camera-card,
+    .control-card {
+      background: rgba(17, 34, 51, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 18px;
+      padding: 18px;
+      box-shadow: 0 18px 45px rgba(0, 0, 0, 0.22);
+    }
+
+    .camera-card {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    #webcam {
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      border-radius: 16px;
+      background: #111;
+      object-fit: cover;
+    }
+
+    .status-box,
+    .result-box {
+      padding: 16px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      min-height: 84px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      line-height: 1.5;
+    }
+
+    .control-card {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .action-button,
+    .secondary-button {
+      width: 100%;
+      border: none;
+      border-radius: 14px;
+      padding: 16px 18px;
+      font-size: 1rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.2s ease, background 0.2s ease;
+    }
+
+    .action-button {
+      background: linear-gradient(135deg, #86c232 0%, #42a5f5 100%);
+      color: #0f1720;
+    }
+
+    .secondary-button {
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+
+    .action-button:hover,
+    .secondary-button:hover {
+      transform: translateY(-1px);
+    }
+
+    .action-button:disabled,
+    .secondary-button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+      transform: none;
+    }
+
+    @media (max-width: 860px) {
+      .main-content {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 480px) {
+      .app-shell {
+        padding: 14px;
+      }
+
+      .action-button,
+      .secondary-button {
+        padding: 14px 16px;
+        font-size: 0.98rem;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="header">
+      <h1>개 / 고양이 인식</h1>
+      <p>카메라로 비춘 이미지를 3초 후에 자동으로 분석합니다.</p>
+    </header>
+
+    <main class="main-content">
+      <section class="camera-card">
+        <video id="webcam" autoplay muted playsinline></video>
+        <div class="status-box" id="statusBox">모델을 불러오는 중입니다...</div>
+      </section>
+
+      <section class="control-card">
+        <button id="startButton" class="action-button">시작</button>
+        <button id="resetButton" class="secondary-button" disabled>다시 인식</button>
+        <div class="result-box" id="resultBox">결과가 여기에 표시됩니다.</div>
+      </section>
+    </main>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.7.4/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8.4-alpha2/dist/teachablemachine-image.min.js"></script>
+  <script>
+    // 모델 파일 경로를 설정합니다. model.json과 weights.bin은 같은 폴더에 있어야 합니다.
+    const MODEL_URL = "./model.json";
+
+    const webcamElement = document.getElementById("webcam");
+    const startButton = document.getElementById("startButton");
+    const resetButton = document.getElementById("resetButton");
+    const statusBox = document.getElementById("statusBox");
+    const resultBox = document.getElementById("resultBox");
+
+    let model;
+    let webcamStream;
+    let isCounting = false;
+
+    // 페이지가 열릴 때 카메라를 요청하고 모델을 로드합니다.
+    async function init() {
+      statusBox.textContent = "카메라와 모델을 준비 중입니다...";
+      await initWebcam();
+      await loadModel();
+      statusBox.textContent = "준비 완료! 버튼을 눌러 인식하세요.";
+    }
+
+    // 웹캠을 브라우저에 연결합니다.
+    async function initWebcam() {
+      try {
+        webcamStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        webcamElement.srcObject = webcamStream;
+      } catch (error) {
+        statusBox.textContent = "카메라 접근이 필요합니다. 브라우저 설정을 확인해주세요.";
+        console.error("Webcam init error:", error);
+      }
+    }
+
+    // Teachable Machine 모델을 로드합니다.
+    async function loadModel() {
+      try {
+        model = await tmImage.load(MODEL_URL, MODEL_URL.replace("model.json", "metadata.json"));
+      } catch (error) {
+        statusBox.textContent = "모델 로드에 실패했습니다. model.json 파일을 확인해주세요.";
+        console.error("Model load error:", error);
+      }
+    }
+
+    // 음성으로 결과를 말해줍니다.
+    function speak(text) {
+      if (!window.speechSynthesis) return;
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = "ko-KR";
+      window.speechSynthesis.speak(utterance);
+    }
+
+    // 3초 카운트 후 화면에 보이는 이미지를 예측합니다.
+    async function startRecognition() {
+      if (!model || isCounting) return;
+      isCounting = true;
+      startButton.disabled = true;
+      resetButton.disabled = true;
+      statusBox.textContent = "3초 후에 인식합니다...";
+      resultBox.textContent = "카메라를 비추고 기다려주세요.";
+
+      for (let i = 3; i > 0; i--) {
+        statusBox.textContent = `인식까지 ${i}초 남음...`;
+        await delay(1000);
+      }
+
+      statusBox.textContent = "이미지 인식 중...";
+      await predictCurrentFrame();
+      isCounting = false;
+      startButton.disabled = false;
+      resetButton.disabled = false;
+    }
+
+    function delay(ms) {
+      return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
+    // 현재 웹캠 비디오 프레임을 캡처해서 모델에 전달합니다.
+    async function predictCurrentFrame() {
+      try {
+        const predictions = await model.predict(webcamElement);
+        if (!predictions || predictions.length === 0) {
+          resultBox.textContent = "결과를 가져올 수 없습니다.";
+          statusBox.textContent = "다시 시도해 주세요.";
+          return;
+        }
+
+        const topPrediction = predictions.reduce((best, current) => {
+          return current.probability > best.probability ? current : best;
+        });
+
+        const name = topPrediction.className;
+        const probability = (topPrediction.probability * 100).toFixed(1);
+        const message = `${name}일 확률 ${probability}%입니다.`;
+
+        resultBox.textContent = message;
+        statusBox.textContent = "인식이 완료되었습니다.";
+        speak(`${name}일 확률 ${probability}퍼센트입니다.`);
+      } catch (error) {
+        resultBox.textContent = "이미지 인식 중 오류가 발생했습니다.";
+        statusBox.textContent = "다시 시작 버튼을 눌러주세요.";
+        console.error("Prediction error:", error);
+      }
+    }
+
+    function resetRecognition() {
+      statusBox.textContent = "다시 인식할 수 있습니다.";
+      resultBox.textContent = "결과가 여기에 표시됩니다.";
+      startButton.disabled = false;
+      resetButton.disabled = true;
+    }
+
+    startButton.addEventListener("click", startRecognition);
+    resetButton.addEventListener("click", resetRecognition);
+    window.addEventListener("load", init);
+  </script>
+</body>
+</html>
